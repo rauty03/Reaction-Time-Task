@@ -1,0 +1,134 @@
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1"></script>
+
+<style>
+    #results-screen {
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        background: white;
+        padding: 2rem;
+        border-radius: 8px;
+        width: 80%;
+        max-width: 800px;
+    }
+    canvas#resultsChart {
+        max-height: 400px;
+    }
+</style>
+
+<div id="results-screen">
+    <h2>Task Complete!</h2>
+    <p id="user-stats"></p>
+    <canvas id="resultsChart"></canvas>
+    <button onclick="location.reload()" style="margin-top: 20px;">Restart</button>
+</div>
+
+<script>
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwcql-J6TEsAU96b4xjaZRjzxCObz-HjalO6PC4itA96WslgpghrSu2jCNX5B5WQsFt/exec";
+    const TOTAL_TRIALS = 10;
+    const CIRCLE_RADIUS = 50;
+    const INTER_TRIAL_DELAY = 500;
+
+    let participantId = "";
+    let currentTrial = 0;
+    let startTime = 0;
+    let results = [];
+    let circleX = 0;
+    let circleY = 0;
+
+    const canvas = document.getElementById('task-canvas');
+    const ctx = canvas.getContext('2d');
+
+    // ... [Keep startExperiment, resizeCanvas, spawnCircle, draw, and handleCanvasClick from previous code] ...
+
+    async function finishExperiment() {
+        canvas.style.display = 'none';
+        const resultsScreen = document.getElementById('results-screen');
+        resultsScreen.style.display = 'flex';
+        document.getElementById('user-stats').innerText = "Uploading data and fetching global stats...";
+
+        // 1. Calculate Current User Average
+        const userAvg = results.reduce((a, b) => a + b.Reaction_Time, 0) / results.length;
+
+        // 2. POST results to Google Sheets
+        for (const data of results) {
+            await fetch(WEB_APP_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                body: JSON.stringify(data)
+            });
+        }
+
+        // 3. GET all historical RTs
+        try {
+            const response = await fetch(WEB_APP_URL);
+            const historicalRTs = await response.json();
+            
+            document.getElementById('user-stats').innerText = `Your Average: ${Math.round(userAvg)}ms | Global Trials: ${historicalRTs.length}`;
+            
+            renderHistogram(historicalRTs, userAvg);
+        } catch (e) {
+            console.error("Fetch error:", e);
+            document.getElementById('user-stats').innerText = "Error loading comparison data.";
+        }
+    }
+
+    function renderHistogram(data, userAvg) {
+        // Create bins for the histogram (e.g., 100ms intervals)
+        const binSize = 100;
+        const maxRT = Math.max(...data, userAvg) + binSize;
+        const bins = {};
+
+        for (let i = 0; i < maxRT; i += binSize) {
+            bins[i] = 0;
+        }
+
+        data.forEach(rt => {
+            const bin = Math.floor(rt / binSize) * binSize;
+            bins[bin]++;
+        });
+
+        const labels = Object.keys(bins).map(b => `${b}-${parseInt(b) + binSize}ms`);
+        const counts = Object.values(bins);
+
+        const ctxChart = document.getElementById('resultsChart').getContext('2d');
+        new Chart(ctxChart, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Frequency of All Users',
+                    data: counts,
+                    backgroundColor: 'rgba(0, 123, 255, 0.5)',
+                    borderColor: 'rgba(0, 123, 255, 1)',
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                plugins: {
+                    annotation: {
+                        annotations: {
+                            line1: {
+                                type: 'line',
+                                xMin: userAvg / binSize, 
+                                xMax: userAvg / binSize,
+                                borderColor: 'red',
+                                borderWidth: 4,
+                                label: {
+                                    display: true,
+                                    content: `You: ${Math.round(userAvg)}ms`,
+                                    position: 'start'
+                                }
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: { beginAtZero: true, title: { display: true, text: 'Number of Trials' } },
+                    x: { title: { display: true, text: 'Reaction Time Range' } }
+                }
+            }
+        });
+    }
+</script>
